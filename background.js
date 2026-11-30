@@ -1,16 +1,20 @@
 // Background Service Worker: global hotkeys + routing voice commands to the right YouTube tab
 
-// Target priority: audible YouTube tab -> the tab that sent the command -> active tab -> first YouTube tab
+let lastControlledTabId = null;
+
+// Target priority: audible YouTube tab -> last controlled tab -> sender YouTube tab -> active tab -> first YouTube tab
 async function pickTargetTab(senderTab) {
   const tabs = await chrome.tabs.query({ url: "*://*.youtube.com/*" });
   if (!tabs || tabs.length === 0) return null;
+  const audible = tabs.find((t) => t.audible);
+  if (audible) {
+    lastControlledTabId = audible.id;
+    return audible;
+  }
+  const lastTab = lastControlledTabId && tabs.find((t) => t.id === lastControlledTabId);
+  if (lastTab) return lastTab;
   const senderIsYouTube = senderTab && tabs.find((t) => t.id === senderTab.id);
-  return (
-    tabs.find((t) => t.audible) ||
-    senderIsYouTube ||
-    tabs.find((t) => t.active) ||
-    tabs[0]
-  );
+  return senderIsYouTube || tabs.find((t) => t.active) || tabs[0];
 }
 
 // Global keyboard shortcuts (work even when the browser is not focused)

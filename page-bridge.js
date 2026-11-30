@@ -18,6 +18,10 @@
         if (typeof player.seekTo === "function") {
           player.seekTo(data.seconds, true);
         }
+      } else if (data.type === "PAUSE" && typeof player.pauseVideo === "function") {
+        player.pauseVideo();
+      } else if (data.type === "PLAY" && typeof player.playVideo === "function") {
+        player.playVideo();
       }
     } catch (e) {}
   });

@@ -22,15 +22,13 @@
   let useLocalSpeech = false; // on-device recognition (no network round trip)
 
   // Latency measurement (performance.now() timestamps)
-  let speechStartTime = 0;
-  let firstPartialTime = 0;
+  let utteranceFirstSeenAt = 0;
   const latencySamples = [];
 
   function recordLatency(action, heard) {
     const t = performance.now();
-    const fromPartial = firstPartialTime ? Math.round(t - firstPartialTime) : null;
-    const fromSpeechStart = speechStartTime ? Math.round(t - speechStartTime) : null;
-    if (fromPartial !== null) {
+    const fromPartial = utteranceFirstSeenAt ? Math.round(t - utteranceFirstSeenAt) : null;
+    if (fromPartial !== null && fromPartial < 10000) {
       latencySamples.push(fromPartial);
       if (latencySamples.length > 50) latencySamples.shift();
     }
@@ -38,10 +36,9 @@
       ? Math.round(latencySamples.reduce((a, b) => a + b, 0) / latencySamples.length)
       : null;
     console.log(
-      `[Lofi Voice] "${heard}" -> ${action} | first-partial→action: ${fromPartial}ms | speech-start→action: ${fromSpeechStart}ms | avg(${latencySamples.length}): ${avg}ms`
+      `[Lofi Voice] "${heard}" -> ${action} | partial→action: ${fromPartial}ms | avg(${latencySamples.length}): ${avg}ms`
     );
-    firstPartialTime = 0;
-    speechStartTime = 0;
+    utteranceFirstSeenAt = 0;
   }
 
   // Run a command in THIS tab
@@ -80,7 +77,7 @@
 
   // Delta-cursor state so continuous recognition never re-triggers old words
   let currentResultIndex = -1;
-  let consumedWordCount = 0;
+  let consumedWords = [];
 
   // Smart volume ducking state (lowers YouTube volume briefly while you speak)
   let savedVolume = null;
@@ -392,10 +389,9 @@
     clearInterval(loopInterval);
     loopInterval = setInterval(() => {
       const v = getVideo();
-      if (!v || loopStart === null || loopEnd === null) return;
+      if (!v || v.paused || loopStart === null || loopEnd === null) return;
       if (v.currentTime >= loopEnd || v.currentTime < loopStart - 2) {
         v.currentTime = loopStart;
-        if (v.paused) v.play().catch(() => {});
       }
     }, 200);
 
@@ -934,6 +930,9 @@
     restoreMusicVolume();
     const v = getVideo();
     if (!v) return;
+    try {
+      window.dispatchEvent(new CustomEvent("lofi-yt-bridge", { detail: { type: "PAUSE" } }));
+    } catch (e) {}
     v.pause();
     showToast("⏸️ Music Stopped");
     updateWidgetUI("⏸️ Music paused");
@@ -944,6 +943,9 @@
     const v = getVideo();
     if (!v) return;
     const wasPaused = v.paused;
+    try {
+      window.dispatchEvent(new CustomEvent("lofi-yt-bridge", { detail: { type: "PLAY" } }));
+    } catch (e) {}
     v.play().catch(() => {});
     showToast(wasPaused ? "▶️ Music Playing" : "▶️ Already playing");
     updateWidgetUI(wasPaused ? "▶️ Music playing" : "▶️ Already playing");
@@ -1089,19 +1091,58 @@
   function processResultStream(resultIndex, latestResult) {
     if (resultIndex !== currentResultIndex) {
       currentResultIndex = resultIndex;
-      consumedWordCount = 0;
+      consumedWords = [];
+      utteranceFirstSeenAt = performance.now();
     }
 
     const primaryTranscript = (latestResult[0]?.transcript || "").toLowerCase().trim();
     if (!primaryTranscript) return;
 
     const allWords = primaryTranscript.split(/\s+/).filter(Boolean);
-    if (consumedWordCount > allWords.length) {
-      consumedWordCount = Math.max(0, allWords.length - 2);
+    const cleanAll = allWords.map((w) => w.replace(/[.,!?;:"]+/g, "")).filter(Boolean);
+    if (cleanAll.length === 0) {
+      if (latestResult.isFinal) utteranceFirstSeenAt = 0;
+      return;
     }
 
-    const newWords = allWords.slice(consumedWordCount);
-    if (newWords.length === 0) return;
+    let prefixLen = 0;
+    while (
+      prefixLen < consumedWords.length &&
+      prefixLen < cleanAll.length &&
+      consumedWords[prefixLen] === cleanAll[prefixLen]
+    ) {
+      prefixLen++;
+    }
+
+    let newWords;
+    if (prefixLen === consumedWords.length) {
+      newWords = cleanAll.slice(prefixLen);
+      if (newWords.length === 0) {
+        if (latestResult.isFinal) utteranceFirstSeenAt = 0;
+        return;
+      }
+    } else {
+      const oldTail = consumedWords.slice(prefixLen).join("");
+      const newTailWords = cleanAll.slice(prefixLen);
+      const newTailJoined = newTailWords.join("");
+      const isRevision =
+        !newTailJoined ||
+        (oldTail.length >= 3 &&
+          newTailJoined.length >= 3 &&
+          (phoneticSkeleton(oldTail) === phoneticSkeleton(newTailJoined) ||
+            editSimilarity(oldTail, newTailJoined) >= 0.72 ||
+            newTailJoined.startsWith(oldTail) ||
+            oldTail.startsWith(newTailJoined)));
+      if (isRevision) {
+        consumedWords = cleanAll;
+        if (latestResult.isFinal) utteranceFirstSeenAt = 0;
+        return;
+      }
+      newWords = newTailWords;
+      utteranceFirstSeenAt = performance.now();
+    }
+
+    if (!utteranceFirstSeenAt) utteranceFirstSeenAt = performance.now();
 
     // Collect top 10 alternative acoustic hypotheses for the newly spoken words
     const phrasesPool = [newWords.join(" ")];
@@ -1184,7 +1225,8 @@
           const sameAsLast = lastFiredAction === mapped[0] && now - lastFiredAt < 500;
           if (sameAsLast) {
             // duplicate of the command we just ran (interim -> final): consume it silently
-            consumedWordCount = allWords.length;
+            consumedWords = cleanAll;
+            if (latestResult.isFinal) utteranceFirstSeenAt = 0;
             return;
           }
           firedAction = mapped[0];
@@ -1198,9 +1240,10 @@
       lastCommandTime = now;
       lastFiredAction = firedAction;
       lastFiredAt = now;
-      consumedWordCount = allWords.length;
+      consumedWords = cleanAll;
       recordLatency(firedAction, newWords.join(" "));
     } else if (latestResult.isFinal) {
+      utteranceFirstSeenAt = 0;
       // Show on the widget when the mic heard something that isn't a command (helps debugging)
       updateWidgetUI(`✗ heard "${newWords.slice(-4).join(" ")}" - not a command`);
     }
@@ -1225,13 +1268,13 @@
     rec.onstart = () => {
       recActive = true;
       currentResultIndex = -1;
-      consumedWordCount = 0;
+      consumedWords = [];
+      utteranceFirstSeenAt = 0;
       updateWidgetUI("Say: Replay • Loop • Save");
     };
 
     rec.onspeechstart = () => {
-      speechStartTime = performance.now();
-      firstPartialTime = 0;
+      if (!utteranceFirstSeenAt) utteranceFirstSeenAt = performance.now();
       wakeUpWidget();
       duckMusicBriefly();
     };
@@ -1243,15 +1286,13 @@
 
     rec.onresult = (event) => {
       netFailures = 0; // recognizer is clearly working
-      if (!firstPartialTime) firstPartialTime = performance.now();
       wakeUpWidget();
       const idx = event.results.length - 1;
       if (idx < 0) return;
       const last = event.results[idx];
       console.log(
         `[Lofi Voice] heard ${last.isFinal ? "final" : "interim"}: "${last[0].transcript}" ` +
-          `(+${Math.round(performance.now() - (speechStartTime || performance.now()))}ms after speech start, ` +
-          `${useLocalSpeech ? "on-device" : "cloud"})`
+          `(idx=${idx}, ${useLocalSpeech ? "on-device" : "cloud"})`
       );
       processResultStream(idx, last);
     };
