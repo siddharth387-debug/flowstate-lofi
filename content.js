@@ -1027,6 +1027,65 @@
     return null;
   }
 
+  const INTENT_TO_ACTION = {
+    STOP_LOOP: ["stop-loop"],
+    SAVE: ["save-bookmark"],
+    LOOP: ["start-loop"],
+    REPLAY: ["replay-section"],
+    STOP_MUSIC: ["pause"],
+    PLAY_MUSIC: ["play"],
+    SKIP_AD: ["skip-ad"],
+    VOLUME_DOWN: ["volume-step", -0.25],
+    VOLUME_UP: ["volume-step", 0.25]
+  };
+
+  const isStateIntent = (it) => it === "STOP_MUSIC" || it === "PLAY_MUSIC";
+
+  // Find every command in a quickly-spoken phrase, in order (e.g. "replay stop" -> [REPLAY, STOP_MUSIC]).
+  // Exact lexicon phrases are matched first (longest wins), then single words.
+  function parseIntentSequence(words) {
+    const clean = words.map((w) => w.replace(/[.,!?;:"]+/g, ""));
+    const phraseList = [];
+    for (const [intent, data] of Object.entries(INTENT_LEXICON)) {
+      for (const p of data.phrases) phraseList.push({ intent, p, n: p.split(" ").length });
+    }
+    phraseList.sort((a, b) => b.n - a.n);
+
+    const intents = [];
+    let i = 0;
+    while (i < clean.length) {
+      let used = 1;
+      let found = null;
+      for (const { intent, p, n } of phraseList) {
+        if (n > 1 && i + n <= clean.length && clean.slice(i, i + n).join(" ") === p) {
+          found = intent;
+          used = n;
+          break;
+        }
+      }
+      if (!found) {
+        const m = classifyHalfBakedIntent([clean[i]], [clean[i]]);
+        if (m) found = m.intent;
+      }
+      if (found) intents.push(found);
+      i += used;
+    }
+
+    // Stop/Play are states: only the LAST one in the phrase matters (net effect), so no flicker
+    let lastState = -1;
+    intents.forEach((it, k) => {
+      if (isStateIntent(it)) lastState = k;
+    });
+    return {
+      rawCount: intents.length,
+      intents: intents.filter((it, k) => !isStateIntent(it) || k === lastState).slice(0, 4)
+    };
+  }
+
+  // Ignore an identical command repeated within 500ms (interim/final duplicates), but never block a different one
+  let lastFiredAction = null;
+  let lastFiredAt = 0;
+
   function processResultStream(resultIndex, latestResult) {
     if (resultIndex !== currentResultIndex) {
       currentResultIndex = resultIndex;
@@ -1061,7 +1120,7 @@
     updateWidgetUI(`🎙️ "${newWords.slice(-4).join(" ")}"`);
 
     const now = Date.now();
-    if (now - lastCommandTime < 750) return;
+    if (now - lastCommandTime < 120) return;
 
     const fullPoolText = phrasesPool.join(" ");
 
@@ -1099,22 +1158,35 @@
       }
     }
 
+    if (!triggered && newWords.length >= 2) {
+      // Several commands in one quick phrase, e.g. "replay stop" or "start stop start"
+      const parsed = parseIntentSequence(newWords);
+      if (parsed.rawCount >= 2) {
+        const names = [];
+        for (const intent of parsed.intents) {
+          const mapped = INTENT_TO_ACTION[intent];
+          if (!mapped) continue;
+          names.push(mapped[0]);
+          dispatchVoiceAction(mapped[0], mapped[1]);
+        }
+        if (names.length) {
+          firedAction = names.join("+");
+          triggered = true;
+        }
+      }
+    }
+
     if (!triggered) {
       const match = classifyHalfBakedIntent(phrasesPool, wordsPool);
       if (match) {
-        const INTENT_TO_ACTION = {
-          STOP_LOOP: ["stop-loop"],
-          SAVE: ["save-bookmark"],
-          LOOP: ["start-loop"],
-          REPLAY: ["replay-section"],
-          STOP_MUSIC: ["pause"],
-          PLAY_MUSIC: ["play"],
-          SKIP_AD: ["skip-ad"],
-          VOLUME_DOWN: ["volume-step", -0.25],
-          VOLUME_UP: ["volume-step", 0.25]
-        };
         const mapped = INTENT_TO_ACTION[match.intent];
         if (mapped) {
+          const sameAsLast = lastFiredAction === mapped[0] && now - lastFiredAt < 500;
+          if (sameAsLast) {
+            // duplicate of the command we just ran (interim -> final): consume it silently
+            consumedWordCount = allWords.length;
+            return;
+          }
           firedAction = mapped[0];
           dispatchVoiceAction(mapped[0], mapped[1]);
           triggered = true;
@@ -1124,6 +1196,8 @@
 
     if (triggered) {
       lastCommandTime = now;
+      lastFiredAction = firedAction;
+      lastFiredAt = now;
       consumedWordCount = allWords.length;
       recordLatency(firedAction, newWords.join(" "));
     } else if (latestResult.isFinal) {
