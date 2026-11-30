@@ -91,7 +91,7 @@
     requireWakeWord: false,
     wakeWord: "lofi",
     autoDuck: true,
-    onDeviceSpeech: true
+    onDeviceSpeech: false
   };
 
   // ================= SAFE DOM BUILDER (NO innerHTML — YOUTUBE TRUSTED-TYPES SAFE) =================
@@ -1068,6 +1068,9 @@
     if (settings.requireWakeWord) {
       const wake = (settings.wakeWord || "lofi").toLowerCase();
       if (!fullPoolText.includes(wake) && !fullPoolText.includes("lo-fi") && !fullPoolText.includes("low fi")) {
+        if (latestResult.isFinal) {
+          updateWidgetUI(`🔒 Wake word ON - say "${wake} stop" (turn off in popup)`);
+        }
         return;
       }
     }
@@ -1123,6 +1126,9 @@
       lastCommandTime = now;
       consumedWordCount = allWords.length;
       recordLatency(firedAction, newWords.join(" "));
+    } else if (latestResult.isFinal) {
+      // Show on the widget when the mic heard something that isn't a command (helps debugging)
+      updateWidgetUI(`✗ heard "${newWords.slice(-4).join(" ")}" - not a command`);
     }
   }
 
@@ -1332,6 +1338,7 @@
     } else {
       isListening = true;
       netFailures = 0;
+      if (!settings.onDeviceSpeech) useLocalSpeech = false;
       updateWidgetUI("Starting mic...");
       bindBluetoothMediaSession();
       try {

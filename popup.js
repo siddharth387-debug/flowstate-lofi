@@ -75,11 +75,13 @@ function renderBookmarks(bookmarks = []) {
 document.addEventListener("DOMContentLoaded", async () => {
   const rewindSelect = document.getElementById("rewind-select");
   const wakeToggle = document.getElementById("wake-word-toggle");
+  const onDeviceToggle = document.getElementById("ondevice-toggle");
 
   chrome.storage.local.get(["lofiSettings", "lofiBookmarks"], (res) => {
     if (res.lofiSettings) {
       rewindSelect.value = String(res.lofiSettings.rewindSeconds || 30);
       wakeToggle.checked = Boolean(res.lofiSettings.requireWakeWord);
+      onDeviceToggle.checked = Boolean(res.lofiSettings.onDeviceSpeech);
     }
     renderBookmarks(res.lofiBookmarks || []);
   });
@@ -99,15 +101,21 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   function saveSettings() {
-    const lofiSettings = {
-      rewindSeconds: Number(rewindSelect.value),
-      requireWakeWord: wakeToggle.checked
-    };
-    chrome.storage.local.set({ lofiSettings });
+    // Merge into existing settings so other keys are never wiped
+    chrome.storage.local.get(["lofiSettings"], (res) => {
+      const lofiSettings = {
+        ...(res.lofiSettings || {}),
+        rewindSeconds: Number(rewindSelect.value),
+        requireWakeWord: wakeToggle.checked,
+        onDeviceSpeech: onDeviceToggle.checked
+      };
+      chrome.storage.local.set({ lofiSettings });
+    });
   }
 
   rewindSelect.addEventListener("change", saveSettings);
   wakeToggle.addEventListener("change", saveSettings);
+  onDeviceToggle.addEventListener("change", saveSettings);
 
   document.getElementById("toggle-mic-btn").addEventListener("click", async () => {
     const res = await sendAction("toggle-mic");
