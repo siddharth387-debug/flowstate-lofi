@@ -56,3 +56,8 @@ When coding or studying to a 2-hour YouTube Lo-Fi mix, a specific 30-second beat
 - **Web Speech API (`webkitSpeechRecognition`)** with Sliding Delta-Cursor Stream Processing
 - **Phonetic Skeleton & Levenshtein Fuzzy Matching** for noise-resilient voice intent classification
 - **Trusted-Types Compliant DOM Architecture** (`createElement` UI engine for strict `www.youtube.com` CSP compatibility)
+
+---
+
+## 🔒 Privacy
+**Run It Back** runs no backend server and collects no personal data, analytics, or telemetry. Bookmarks and settings stay locally in `chrome.storage.local`, and voice commands use your browser's built-in Web Speech API only when you turn the microphone on. See [PRIVACY.md](./PRIVACY.md) for full details.
