@@ -21,6 +21,10 @@
   let netFailures = 0; // consecutive transient "network" errors
   let useLocalSpeech = false; // on-device recognition (no network round trip)
 
+  function isDebug() {
+    return Boolean(typeof globalThis !== "undefined" && globalThis.__RUN_IT_BACK_DEBUG__);
+  }
+
   // Latency measurement (performance.now() timestamps)
   let utteranceFirstSeenAt = 0;
   const latencySamples = [];
@@ -35,9 +39,11 @@
     const avg = latencySamples.length
       ? Math.round(latencySamples.reduce((a, b) => a + b, 0) / latencySamples.length)
       : null;
-    console.log(
-      `[Lofi Voice] "${heard}" -> ${action} | partial→action: ${fromPartial}ms | avg(${latencySamples.length}): ${avg}ms`
-    );
+    if (isDebug()) {
+      console.log(
+        `[Run It Back] "${heard}" -> ${action} | partial→action: ${fromPartial}ms | avg(${latencySamples.length}): ${avg}ms`
+      );
+    }
     utteranceFirstSeenAt = 0;
   }
 
@@ -51,7 +57,6 @@
       case "save-bookmark": saveBookmark(); break;
       case "pause": pauseMusic(); break;
       case "play": resumeMusic(); break;
-      case "skip-ad": skipAd(); break;
       case "volume-step": adjustVolume(arg); break;
       case "set-volume": setExactVolume(arg); break;
       case "toggle-mic": toggleVoiceListening(); break;
@@ -120,14 +125,13 @@
     }
   }
 
-  // ================= SAFE STORAGE (FALLBACK TO LOCALSTORAGE) =================
+  // ================= EXTENSION STORAGE =================
   function getStorage(key, fallback, callback) {
     try {
       if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.storage) {
         chrome.storage.local.get([key], (res) => {
           if (chrome.runtime.lastError) {
-            const raw = localStorage.getItem(key);
-            callback(raw ? JSON.parse(raw) : fallback);
+            callback(fallback);
             return;
           }
           callback(res && res[key] !== undefined ? res[key] : fallback);
@@ -135,18 +139,10 @@
         return;
       }
     } catch (e) {}
-    try {
-      const raw = localStorage.getItem(key);
-      callback(raw ? JSON.parse(raw) : fallback);
-    } catch (e) {
-      callback(fallback);
-    }
+    callback(fallback);
   }
 
   function setStorage(key, value, callback) {
-    try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch (e) {}
     try {
       if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.storage) {
         chrome.storage.local.set({ [key]: value }, () => {
@@ -166,7 +162,18 @@
     if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.id && chrome.storage) {
       chrome.storage.onChanged.addListener((changes) => {
         if (changes.lofiSettings && changes.lofiSettings.newValue) {
+          const prevOnDevice = settings.onDeviceSpeech;
           settings = { ...settings, ...changes.lofiSettings.newValue };
+          if (isListening && settings.onDeviceSpeech !== prevOnDevice) {
+            if (settings.onDeviceSpeech) {
+              setupOnDeviceSpeech();
+            } else if (useLocalSpeech) {
+              useLocalSpeech = false;
+              try {
+                if (recognition) recognition.abort();
+              } catch (e) {}
+            }
+          }
         }
         if (changes.lofiBookmarks) {
           renderDrawerBookmarks();
@@ -174,6 +181,19 @@
       });
     }
   } catch (e) {}
+
+  function extractVideoId(href) {
+    try {
+      const u = new URL(href);
+      const v = u.searchParams.get("v");
+      if (v) return v;
+      const m = u.pathname.match(/^\/(?:shorts|live)\/([a-zA-Z0-9_-]+)/);
+      if (m) return m[1];
+    } catch (e) {}
+    return null;
+  }
+
+  let activeVideoId = extractVideoId(window.location.href);
 
   // ================= YOUTUBE PLAYER HELPERS =================
   function formatTime(sec) {
@@ -321,37 +341,8 @@
     }
   }
 
-  // ================= AD DETECTION & SKIP =================
-  function isAdPlaying() {
-    const player = document.getElementById("movie_player");
-    return !!(player && player.classList.contains("ad-showing"));
-  }
-
-  function skipAd() {
-    if (!isAdPlaying()) {
-      showToast("ℹ️ No ad is playing right now");
-      return;
-    }
-    const btn = document.querySelector(
-      ".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button, .ytp-ad-skip-button-container button"
-    );
-    if (btn && btn.offsetParent !== null) {
-      // Same click a user would make on YouTube's own Skip button
-      btn.click();
-      showToast("⏭️ Ad skipped");
-      updateWidgetUI("⏭️ Ad skipped");
-    } else {
-      showToast("⏳ Skip button not available yet (or this ad can't be skipped)");
-      updateWidgetUI("⏳ Ad not skippable yet");
-    }
-  }
-
   // ================= CORE ACTIONS (REPLAY, LOOP, SAVE) =================
   function replaySection(customSeconds) {
-    if (isAdPlaying()) {
-      showToast("📢 Ad playing - say 'skip' to skip it");
-      return;
-    }
     restoreMusicVolume();
     const video = getVideo();
     if (!video) {
@@ -370,10 +361,6 @@
   }
 
   function startLoopSection() {
-    if (isAdPlaying()) {
-      showToast("📢 Ad playing - say 'skip' to skip it");
-      return;
-    }
     restoreMusicVolume();
     const video = getVideo();
     if (!video) {
@@ -428,12 +415,12 @@
     const timestamp = Math.floor(video.currentTime);
     const title = document.title.replace(" - YouTube", "").trim() || "YouTube Lofi Mix";
     const chapter = getCurrentChapterName();
-    const urlObj = new URL(window.location.href);
-    const videoId = urlObj.searchParams.get("v") || "live";
+    const videoId = extractVideoId(window.location.href) || "";
 
     const bookmark = {
-      id: `${videoId}_${timestamp}_${Date.now()}`,
+      id: `${videoId || "yt"}_${timestamp}_${Date.now()}`,
       videoId,
+      url: videoId ? `https://www.youtube.com/watch?v=${videoId}&t=${timestamp}s` : window.location.href,
       title,
       chapter: chapter || title,
       timestamp,
@@ -688,11 +675,6 @@
         "unpause"
       ],
       targets: ["play", "start", "resume", "continue"]
-    },
-    SKIP_AD: {
-      phrases: ["skip ad", "skip add", "skip the ad", "skip this ad", "skip ads", "skip it", "next ad"],
-      words: ["skip", "skipped", "skipping", "skit", "scrip", "skype", "ship", "skid"],
-      targets: ["skip"]
     },
     VOLUME_DOWN: {
       phrases: [
@@ -979,9 +961,6 @@
       ) {
         return { intent: "REPLAY", reason: w };
       }
-      if (INTENT_LEXICON.SKIP_AD.words.includes(w) || w.startsWith("skip")) {
-        return { intent: "SKIP_AD", reason: w };
-      }
       if (INTENT_LEXICON.STOP_MUSIC.words.includes(w) || w.startsWith("paus") || w.startsWith("stop")) {
         return { intent: "STOP_MUSIC", reason: w };
       }
@@ -1036,7 +1015,6 @@
     REPLAY: ["replay-section"],
     STOP_MUSIC: ["pause"],
     PLAY_MUSIC: ["play"],
-    SKIP_AD: ["skip-ad"],
     VOLUME_DOWN: ["volume-step", -0.25],
     VOLUME_UP: ["volume-step", 0.25]
   };
@@ -1167,9 +1145,14 @@
 
     if (settings.requireWakeWord) {
       const wake = (settings.wakeWord || "lofi").toLowerCase();
-      if (!fullPoolText.includes(wake) && !fullPoolText.includes("lo-fi") && !fullPoolText.includes("low fi")) {
+      if (
+        !fullPoolText.includes("run it back") &&
+        !fullPoolText.includes(wake) &&
+        !fullPoolText.includes("lo-fi") &&
+        !fullPoolText.includes("low fi")
+      ) {
         if (latestResult.isFinal) {
-          updateWidgetUI(`🔒 Wake word ON - say "${wake} stop" (turn off in popup)`);
+          updateWidgetUI('🔒 Wake word ON - say "run it back ..." or "lofi ..." (turn off in popup)');
         }
         return;
       }
@@ -1290,16 +1273,18 @@
       const idx = event.results.length - 1;
       if (idx < 0) return;
       const last = event.results[idx];
-      console.log(
-        `[Lofi Voice] heard ${last.isFinal ? "final" : "interim"}: "${last[0].transcript}" ` +
-          `(idx=${idx}, ${useLocalSpeech ? "on-device" : "cloud"})`
-      );
+      if (isDebug()) {
+        console.log(
+          `[Run It Back] heard ${last.isFinal ? "final" : "interim"}: "${last[0].transcript}" ` +
+            `(idx=${idx}, ${useLocalSpeech ? "on-device" : "cloud"})`
+        );
+      }
       processResultStream(idx, last);
     };
 
     rec.onerror = (event) => {
       if (event.error === "no-speech" || event.error === "aborted") return;
-      console.warn("[Lofi Voice] Speech Error:", event.error);
+      if (isDebug()) console.warn("[Run It Back] Speech Error:", event.error);
       if (event.error === "language-not-supported" || event.error === "phrases-not-supported") {
         if (useLocalSpeech) {
           useLocalSpeech = false;
@@ -1508,11 +1493,13 @@
           {
             className: "lofi-drawer-item",
             onclick: () => {
-              if (window.location.href.includes(bm.videoId) || bm.videoId === "live") {
+              if (bm.videoId && extractVideoId(window.location.href) === bm.videoId) {
                 seekVideoTo(bm.timestamp);
                 showToast(`⏩ Jumped to ${bm.formattedTime}`);
-              } else {
+              } else if (bm.videoId) {
                 window.location.href = `https://www.youtube.com/watch?v=${bm.videoId}&t=${bm.timestamp}s`;
+              } else if (bm.url) {
+                window.location.href = bm.url;
               }
             }
           },
@@ -1781,6 +1768,21 @@
     }
   } catch (e) {}
 
+  function handleYouTubeNavigate() {
+    injectWidget();
+    const nextId = extractVideoId(window.location.href);
+    if (nextId !== activeVideoId) {
+      activeVideoId = nextId;
+      if (loopStart !== null || loopEnd !== null) {
+        clearInterval(loopInterval);
+        loopInterval = null;
+        loopStart = null;
+        loopEnd = null;
+        updateWidgetUI("Loop cleared (new video)");
+      }
+    }
+  }
+
   injectWidget();
-  document.addEventListener("yt-navigate-finish", injectWidget);
+  document.addEventListener("yt-navigate-finish", handleYouTubeNavigate);
 })();

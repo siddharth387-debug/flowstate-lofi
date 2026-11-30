@@ -60,12 +60,14 @@ function renderBookmarks(bookmarks = []) {
 
     item.addEventListener("click", async () => {
       const tab = await getYouTubeTab();
-      if (tab && tab.url && tab.url.includes(bm.videoId)) {
+      if (bm.videoId && tab && tab.url && tab.url.includes(bm.videoId)) {
         sendAction("jump-to-time", { timestamp: bm.timestamp });
-      } else {
+      } else if (bm.videoId) {
         chrome.tabs.create({
           url: `https://www.youtube.com/watch?v=${bm.videoId}&t=${bm.timestamp}s`
         });
+      } else if (bm.url) {
+        chrome.tabs.create({ url: bm.url });
       }
     });
     container.appendChild(item);

@@ -9,8 +9,7 @@
     "128": "icons/icon128.png"
   },
   "permissions": [
-    "storage",
-    "tabs"
+    "storage"
   ],
   "host_permissions": [
     "*://*.youtube.com/*"
