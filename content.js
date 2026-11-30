@@ -1,4 +1,4 @@
-// Content Script for YouTube (100% Trusted-Types Safe + God-Mode Phonetic/Fuzzy Voice Engine)
+// Run It Back - content script for YouTube (Trusted-Types safe, phonetic/fuzzy voice command engine)
 
 (function () {
   // Remove any leftover UI from previous extension reloads so fresh listeners always attach
@@ -303,7 +303,7 @@
 
     if (isListening) {
       micBtn.classList.add("listening");
-      if (titleEl) titleEl.textContent = "🟢 God-Mode Mic ON";
+      if (titleEl) titleEl.textContent = "🟢 Run It Back · Mic ON";
     } else {
       micBtn.classList.remove("listening");
       if (titleEl) titleEl.textContent = "⚪ Mic Off (Click 🎙️)";
@@ -457,7 +457,7 @@
     });
   }
 
-  // ================= GOD-MODE PHONETIC + FUZZY AI CLASSIFIER =================
+  // ================= PHONETIC + FUZZY INTENT CLASSIFIER =================
   // Converts any word into a consonant/phonetic skeleton so mumbled or half-baked words match!
   function phoneticSkeleton(word) {
     return word

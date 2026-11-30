@@ -1,4 +1,4 @@
-# 🎧 Lofi Loop & Voice Replay (Chrome Extension)
+# 🎧 Run It Back (Chrome Extension)
 
 **Stay in your coding flow state.** Control YouTube Lo-Fi mixes, tutorials, and long audio sets completely hands-free using voice commands or quick hotkeys—without ever leaving your IDE or dragging a tiny 3-hour timeline scrubber.
 
@@ -7,7 +7,7 @@
 ## ✨ Why I Built This
 When coding or studying to a 2-hour YouTube Lo-Fi mix, a specific 30-second beat subsection often hits that you want to hear again. Normally, you have to `Alt+Tab` out of your code, hunt down the YouTube tab, and carefully drag the timeline slider back (usually overshooting by 10 minutes).
 
-**Lofi Loop & Voice Replay** lets you simply say **"Replay"**, **"Loop"**, **"Save"**, or **"Stop"** out loud to control the exact subsection hands-free.
+**Run It Back** lets you simply say **"Replay"**, **"Loop"**, **"Save"**, or **"Stop"** out loud to control the exact subsection hands-free.
 
 ---
 
